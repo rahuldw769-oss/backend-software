@@ -4034,30 +4034,36 @@ function renderPartyWise(data){
 
             partySummary.style.cursor = "pointer";
 
-            // Separate single-click action: the link icon opens the full
-            // original ORDERS table without triggering the <details> toggle.
+            // Keep the action OUTSIDE <summary>, so it is always visible and
+            // cannot be swallowed by the native <details> click behaviour.
+            const partyHeader = document.createElement("div");
+            partyHeader.style.cssText = "display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;";
+
             const partyOpenLink = document.createElement("button");
             partyOpenLink.type = "button";
-            partyOpenLink.textContent = "↗";
-            partyOpenLink.title = "Open all original ORDERS for this party";
+            partyOpenLink.textContent = "🔗 OPEN ORDERS";
+            partyOpenLink.title = "Single-click to open all original ORDERS for this party";
             partyOpenLink.setAttribute("aria-label", "Open complete party orders");
             partyOpenLink.style.cssText = [
                 "display:inline-flex",
                 "align-items:center",
                 "justify-content:center",
-                "width:22px",
-                "height:22px",
-                "margin-right:8px",
-                "padding:0",
-                "border:1px solid #cbd5e1",
+                "flex:0 0 auto",
+                "min-height:28px",
+                "margin:2px 0 0 0",
+                "padding:4px 9px",
+                "border:1px solid #2457d6",
                 "border-radius:6px",
-                "background:#f8fafc",
-                "color:#2457d6",
-                "font-size:15px",
-                "font-weight:700",
-                "line-height:1",
+                "background:#eef4ff",
+                "color:#1746ad",
+                "font-size:11px",
+                "font-weight:800",
+                "line-height:1.2",
+                "letter-spacing:.2px",
                 "cursor:pointer",
-                "vertical-align:middle"
+                "white-space:nowrap",
+                "visibility:visible",
+                "opacity:1"
             ].join(";");
             partyOpenLink.addEventListener("click", function(event){
                 event.preventDefault();
@@ -4067,7 +4073,6 @@ function renderPartyWise(data){
 
             const partyNameLabel = document.createElement("span");
             partyNameLabel.textContent = String(item.party ?? "-");
-            partySummary.appendChild(partyOpenLink);
             partySummary.appendChild(partyNameLabel);
 
 
@@ -4204,8 +4209,11 @@ function renderPartyWise(data){
             );
 
 
+            partyHeader.appendChild(partyOpenLink);
+            partyHeader.appendChild(partyDetails);
+
             cell.appendChild(
-                partyDetails
+                partyHeader
             );
 
             row.appendChild(
