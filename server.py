@@ -246,7 +246,19 @@ def _make_sheet_snapshot(path, sheet_name=None):
     max_row = ws.max_row or 0
     max_col = ws.max_column or 0
 
-    for row in ws.iter_rows():
+    # TRANSPORT has formatting carried down to row 1000 and across 26 columns,
+    # but the actual list contains only two populated columns. Limit its
+    # snapshot to real values so the UI shows the complete list without
+    # dozens of empty "Column N" fields.
+    if _normalise_sheet_name(ws.title) == "TRANSPORT":
+        populated = [
+            cell for cell in ws._cells.values()
+            if cell.value not in (None, "")
+        ]
+        max_row = max((cell.row for cell in populated), default=0)
+        max_col = max((cell.column for cell in populated), default=0)
+
+    for row in ws.iter_rows(min_row=1, max_row=max_row, min_col=1, max_col=max_col):
         row_values = []
         for cell in row:
             row_values.append(_excel_value(cell.value))
@@ -316,11 +328,24 @@ def _source_2026_27_workbook():
 
 
 def _write_sheet_snapshot(snapshot_file, source, sheet_name, mode):
-    if _read_snapshot(snapshot_file) is not None:
-        return
-
     if not source:
         return
+
+    existing = _read_snapshot(snapshot_file)
+    if existing is not None:
+        # STOCK and historical snapshots keep their existing independent
+        # snapshot behavior. TRANSPORT is refreshed when the source workbook
+        # changes, and old oversized snapshots without a source signature
+        # are rebuilt once.
+        if mode != "independent_transport_snapshot":
+            return
+        try:
+            stat = os.stat(source)
+            current_signature = [stat.st_size, stat.st_mtime_ns]
+            if existing.get("source_signature") == current_signature:
+                return
+        except OSError:
+            return
 
     _ensure_snapshot_dir()
     try:
@@ -335,6 +360,9 @@ def _write_sheet_snapshot(snapshot_file, source, sheet_name, mode):
 
     snapshot["source"] = os.path.basename(source)
     snapshot["source_sheet"] = snapshot.get("sheet")
+    if mode == "independent_transport_snapshot":
+        stat = os.stat(source)
+        snapshot["source_signature"] = [stat.st_size, stat.st_mtime_ns]
     snapshot["mode"] = mode
     snapshot["runtime_source"] = "static_snapshot"
     snapshot["values_are_cached_display_values"] = True
@@ -4737,10 +4765,12 @@ the AI architecture.
             status_code=503,
 
             detail=(
-                "Local AI server (Ollama) "
-                "connect nahi ho raha. "
-                "Check karo ki Ollama running hai "
-                "aur OLLAMA_URL sahi hai."
+                "AI model server se connection nahi ho paaya. "
+                "Agar Rahul Software Render/cloud par host hai, "
+                "to OLLAMA_URL mein us machine ka reachable Ollama URL set karo "
+                "(127.0.0.1/localhost Render ke andar hi point karta hai). "
+                "Ollama par model pull/run hona chahiye: "
+                + OLLAMA_MODEL
             )
 
         )
