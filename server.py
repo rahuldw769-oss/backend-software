@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Dependsfrom fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
@@ -1267,13 +1267,16 @@ def login(
 
 @app.get("/sheets")
 def sheets(
-    authenticated:
-        bool = Depends(require_auth)
+    financial_year: str = "2026-27",
+    authenticated: bool = Depends(require_auth)
 ):
 
     try:
 
-        rows = get_all_rows()
+        rows = rows_for_financial_year(
+            financial_year,
+            get_all_rows()
+        )
 
 
         names = set()
@@ -1297,6 +1300,13 @@ def sheets(
         names = sorted(
                 names
             )
+
+        # The current FY search dropdown lists every sheet with synced rows.
+        # Keep the historical and placeholder FY dropdown behavior unchanged.
+        if text(financial_year) == "2025-26":
+            names = [name for name in names if _normalise_sheet_name(name) == "2025-26"]
+        elif text(financial_year) != "2026-27":
+            names = [name for name in names if _normalise_sheet_name(name) == _normalise_sheet_name(financial_year)]
 
 
         return {
@@ -1484,6 +1494,67 @@ def financial_years(
 
 
 # =========================================================
+# PARTY ORDER DETAILS (ORIGINAL ORDERS SHEET ROWS)
+# =========================================================
+
+@app.get("/party-orders")
+def party_orders(
+    party: str,
+    financial_year: str = "2026-27",
+    authenticated: bool = Depends(require_auth)
+):
+    """Return every original ORDERS row for one party, without aggregation."""
+    try:
+        wanted_party = " ".join(text(party).casefold().split())
+        if not wanted_party:
+            raise HTTPException(status_code=400, detail="Party name is required")
+
+        # The dashboard's Party Wise list is built from ORDERS in 2026-27.
+        # For 2025-26, the year is a single historical sheet snapshot.
+        rows = rows_for_financial_year(financial_year, get_all_rows())
+        results = []
+        headers = []
+
+        for source_item in rows:
+            sheet_name = text(source_item.get("sheet"))
+            if financial_year == "2026-27":
+                if _normalise_sheet_name(sheet_name) != "ORDERS":
+                    continue
+            elif _normalise_sheet_name(sheet_name) != _normalise_sheet_name(financial_year):
+                continue
+
+            converted = convert_database_row(source_item)
+            record = converted["data"]
+            row_party = text(first_existing(record, ["PARTY NAME", "Party Name", "PARTY"]))
+            if " ".join(row_party.casefold().split()) != wanted_party:
+                continue
+
+            if not headers:
+                headers = list(converted["headers"])
+
+            # Preserve the complete original row and every header/column.
+            results.append({
+                "headers": list(converted["headers"]),
+                "row": [clean_value(value) for value in converted["row"]],
+                "data": converted["data"]
+            })
+
+        return {
+            "party": party,
+            "financial_year": financial_year,
+            "sheet": "ORDERS" if financial_year == "2026-27" else financial_year,
+            "headers": headers,
+            "count": len(results),
+            "results": results
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# =========================================================
 # SEARCH
 # =========================================================
 
@@ -1548,6 +1619,11 @@ def search(
             available_sheets
         )
 
+        # Search is intentionally broader than monthly/dashboard reports:
+        # include every sheet present in 2026-27 workbook data.
+        if text(financial_year) == "2026-27":
+            target_sheets = sorted(available_sheets)
+
         results = []
 
 
@@ -1560,16 +1636,12 @@ def search(
                 )
 
 
-            if sheet_name not in target_sheets:
+            if sheet != "ALL SHEETS" and _normalise_sheet_name(sheet_name) != _normalise_sheet_name(sheet):
                 continue
 
-
-            if (
-                sheet != "ALL SHEETS"
-                and
-                sheet_name != sheet
-            ):
-
+            if sheet == "ALL SHEETS" and _normalise_sheet_name(sheet_name) not in {
+                _normalise_sheet_name(name) for name in target_sheets
+            }:
                 continue
 
 
