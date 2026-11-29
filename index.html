@@ -4032,17 +4032,43 @@ function renderPartyWise(data){
                     "summary"
                 );
 
-            partySummary.textContent =
-                String(
-                    item.party ?? "-"
-                );
-            partySummary.title = "Double-click to view all original ORDERS rows";
             partySummary.style.cursor = "pointer";
-            partySummary.addEventListener("dblclick", function(event){
+
+            // Separate single-click action: the link icon opens the full
+            // original ORDERS table without triggering the <details> toggle.
+            const partyOpenLink = document.createElement("button");
+            partyOpenLink.type = "button";
+            partyOpenLink.textContent = "↗";
+            partyOpenLink.title = "Open all original ORDERS for this party";
+            partyOpenLink.setAttribute("aria-label", "Open complete party orders");
+            partyOpenLink.style.cssText = [
+                "display:inline-flex",
+                "align-items:center",
+                "justify-content:center",
+                "width:22px",
+                "height:22px",
+                "margin-right:8px",
+                "padding:0",
+                "border:1px solid #cbd5e1",
+                "border-radius:6px",
+                "background:#f8fafc",
+                "color:#2457d6",
+                "font-size:15px",
+                "font-weight:700",
+                "line-height:1",
+                "cursor:pointer",
+                "vertical-align:middle"
+            ].join(";");
+            partyOpenLink.addEventListener("click", function(event){
                 event.preventDefault();
                 event.stopPropagation();
                 openPartyOrders(String(item.party ?? ""));
             });
+
+            const partyNameLabel = document.createElement("span");
+            partyNameLabel.textContent = String(item.party ?? "-");
+            partySummary.appendChild(partyOpenLink);
+            partySummary.appendChild(partyNameLabel);
 
 
             partyDetails.appendChild(
