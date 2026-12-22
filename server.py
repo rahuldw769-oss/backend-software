@@ -573,13 +573,37 @@ def require_auth(
 def stock_snapshot(
     authenticated: bool = Depends(require_auth)
 ):
-    create_stock_snapshot_if_needed()
-    snapshot = _read_snapshot(STOCK_SNAPSHOT_FILE)
+    # Live Stock data is synced by the PC watcher from Google Drive to Supabase.
+    # Render must never depend on the PC's local G: drive.
+    snapshot = None
+    if SUPABASE_URL and SUPABASE_KEY:
+        try:
+            response = requests.get(
+                f"{SUPABASE_URL.rstrip('/')}/rest/v1/stock_snapshot",
+                headers={
+                    "apikey": SUPABASE_KEY,
+                    "Authorization": "Bearer " + SUPABASE_KEY,
+                    "Content-Type": "application/json",
+                },
+                params={"select": "snapshot", "id": "eq.stock", "limit": 1},
+                timeout=30,
+            )
+            response.raise_for_status()
+            records = response.json()
+            if records and isinstance(records[0].get("snapshot"), dict):
+                snapshot = records[0]["snapshot"]
+        except Exception as exc:
+            # A previously deployed local snapshot remains a safe fallback.
+            print("Supabase Stock snapshot read failed:", str(exc), flush=True)
+
+    if snapshot is None:
+        create_stock_snapshot_if_needed()
+        snapshot = _read_snapshot(STOCK_SNAPSHOT_FILE)
 
     if snapshot is None:
         raise HTTPException(
             status_code=404,
-            detail="Stock snapshot not available. Put STOCK.xlsx beside server.py so its STOCK sheet can be captured."
+            detail="Stock snapshot not available. Start sync_excel.py on the PC and verify the stock_snapshot table in Supabase."
         )
 
     return snapshot
