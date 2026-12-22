@@ -168,9 +168,18 @@ def _find_sheet_name(wb, wanted_name):
 def _style_snapshot(cell):
     """Return only presentation information needed to draw Excel-like cells."""
     def rgb(value):
-        if not value:
+        if value is None:
             return None
-        return getattr(value, "rgb", None) or getattr(value, "indexed", None) or getattr(value, "theme", None)
+        # openpyxl exposes typed descriptors for unset color attributes;
+        # only serialize a real RGB string. Theme/indexed colors are omitted
+        # rather than leaking non-JSON-serializable descriptor objects.
+        raw = getattr(value, "rgb", None)
+        if isinstance(raw, str):
+            return raw
+        indexed = getattr(value, "indexed", None)
+        if isinstance(indexed, (str, int)):
+            return str(indexed)
+        return None
 
     font = cell.font
     fill = cell.fill
@@ -246,11 +255,11 @@ def _make_sheet_snapshot(path, sheet_name=None):
     max_row = ws.max_row or 0
     max_col = ws.max_column or 0
 
-    # TRANSPORT has formatting carried down to row 1000 and across 26 columns,
-    # but the actual list contains only two populated columns. Limit its
-    # snapshot to real values so the UI shows the complete list without
-    # dozens of empty "Column N" fields.
-    if _normalise_sheet_name(ws.title) == "TRANSPORT":
+    # STOCK and TRANSPORT sheets have formatting extended far beyond their
+    # actual content. Keep the snapshot to populated cells so the browser
+    # does not render hundreds of empty rows/columns. Formula cells are read
+    # with data_only=True above, preserving Excel's cached displayed values.
+    if _normalise_sheet_name(ws.title) in ("STOCK", "TRANSPORT"):
         populated = [
             cell for cell in ws._cells.values()
             if cell.value not in (None, "")
@@ -323,8 +332,13 @@ def _ensure_snapshot_dir():
 
 
 def _source_2026_27_workbook():
-    """Single source for STOCK, TRANSPORT and 2025-26 sheets."""
+    """Source workbook for TRANSPORT and historical 2025-26 data."""
     return _find_existing_file("2026-27.xlsm", "2026-27.xlsx")
+
+
+def _source_stock_workbook():
+    """The live stock register is the separate STOCK.xlsx workbook."""
+    return _find_existing_file("STOCK.xlsx", "stock.xlsx")
 
 
 def _write_sheet_snapshot(snapshot_file, source, sheet_name, mode):
@@ -333,11 +347,12 @@ def _write_sheet_snapshot(snapshot_file, source, sheet_name, mode):
 
     existing = _read_snapshot(snapshot_file)
     if existing is not None:
-        # STOCK and historical snapshots keep their existing independent
-        # snapshot behavior. TRANSPORT is refreshed when the source workbook
-        # changes, and old oversized snapshots without a source signature
-        # are rebuilt once.
-        if mode != "independent_transport_snapshot":
+        # Refresh STOCK and TRANSPORT snapshots whenever their source workbook
+        # changes. Keep the 2025-26 historical snapshot independent/static.
+        if mode not in (
+            "graphical_static_stock_snapshot",
+            "independent_transport_snapshot",
+        ):
             return
         try:
             stat = os.stat(source)
@@ -360,7 +375,10 @@ def _write_sheet_snapshot(snapshot_file, source, sheet_name, mode):
 
     snapshot["source"] = os.path.basename(source)
     snapshot["source_sheet"] = snapshot.get("sheet")
-    if mode == "independent_transport_snapshot":
+    if mode in (
+        "graphical_static_stock_snapshot",
+        "independent_transport_snapshot",
+    ):
         stat = os.stat(source)
         snapshot["source_signature"] = [stat.st_size, stat.st_mtime_ns]
     snapshot["mode"] = mode
@@ -372,8 +390,9 @@ def _write_sheet_snapshot(snapshot_file, source, sheet_name, mode):
 
 
 def create_stock_snapshot_if_needed():
-    # STOCK is a sheet INSIDE 2026-27.xlsm. No STOCK.xlsx dependency.
-    source = _source_2026_27_workbook()
+    # The actual stock register is STOCK.xlsx, sheet STOCK. The STOCK tab
+    # inside 2026-27.xlsm is unrelated master data and must not be used here.
+    source = _source_stock_workbook()
     _write_sheet_snapshot(
         STOCK_SNAPSHOT_FILE,
         source,
@@ -560,7 +579,7 @@ def stock_snapshot(
     if snapshot is None:
         raise HTTPException(
             status_code=404,
-            detail="STOCK sheet snapshot not available. Put 2026-27.xlsm beside server.py so the STOCK sheet can be captured."
+            detail="Stock snapshot not available. Put STOCK.xlsx beside server.py so its STOCK sheet can be captured."
         )
 
     return snapshot
